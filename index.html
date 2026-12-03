@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>DAMZ TRACK — Nexus GPS | Live Intelligence System</title>
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link href="https://cdn.jsdelivr.net/npm/remixicon@3.5.0/fonts/remixicon.css" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Image Splash Screen + Loading Bar 0% - 100% (10 Detik) -->
+  <div id="splash-screen">
+    <img src="splash.jpeg" alt="DAMZ TRACK Splash" class="splash-bg-img">
+    <div class="splash-loader-box">
+      <div class="loader-info">
+        <span id="loader-status-text">MENGHUBUNGKAN SATELIT...</span>
+        <span id="loader-percent">0%</span>
+      </div>
+      <div class="loader-track">
+        <div id="loader-fill" class="loader-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Layar 1: Selamat Datang & Login Akun Google -->
+  <div id="welcome-screen" class="overlay hidden">
+    <div class="glass-card">
+      <div class="badge-pill">GOOGLE ACCOUNT AUTH</div>
+      <p class="welcome-kicker">SELAMAT DATANG DI DAMZ TRACK</p>
+      <h2>MASUK KE AKUNMU</h2>
+      <p class="subtitle">Login menggunakan akun Google untuk membuat atau bergabung ke room pelacak lokasi bersama teman dan pasangan.</p>
+
+      <button id="google-login-btn" type="button" class="btn-google">
+        <i class="ri-google-fill"></i>
+        <span>Login dengan Akun Google</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Layar 2: Menu Utama (Buat Room / Join Room) -->
+  <div id="menu-screen" class="overlay hidden">
+    <div class="glass-card">
+      <div class="user-session-bar">
+        <span id="google-user-label"><i class="ri-user-check-line"></i> Akun Google</span>
+        <button id="logout-google-btn" type="button" class="link-btn">Keluar Akun</button>
+      </div>
+
+      <h2>MENU UTAMA</h2>
+      <p class="subtitle">Pilih <b>Buat Room</b> untuk membuat grup baru atau <b>Join Room</b> memakai kode room dari teman.</p>
+
+      <div class="mode-switch">
+        <button id="tab-create-room" type="button" class="mode-tab active">Buat Room</button>
+        <button id="tab-join-room" type="button" class="mode-tab">Join Room</button>
+      </div>
+
+      <div class="color-picker-row">
+        <span>Warna Aura Pin:</span>
+        <div class="color-dots" id="color-dots">
+          <div class="c-dot active" data-color="#00f0ff" style="background:#00f0ff"></div>
+          <div class="c-dot" data-color="#a855f7" style="background:#a855f7"></div>
+          <div class="c-dot" data-color="#ff2a6d" style="background:#ff2a6d"></div>
+          <div class="c-dot" data-color="#10b981" style="background:#10b981"></div>
+          <div class="c-dot" data-color="#f59e0b" style="background:#f59e0b"></div>
+        </div>
+      </div>
+
+      <!-- Form Buat Room -->
+      <div id="create-room-panel">
+        <div class="input-group">
+          <i class="ri-user-smile-line"></i>
+          <input type="text" id="create-name-input" placeholder="Nama Kamu" maxlength="15">
+        </div>
+        <div class="input-group">
+          <i class="ri-group-2-line"></i>
+          <input type="text" id="create-room-name-input" placeholder="Nama Room" maxlength="25">
+        </div>
+        <div class="input-group">
+          <i class="ri-shield-keyhole-line"></i>
+          <input type="text" id="create-room-code-input" placeholder="Kode Room" maxlength="15">
+        </div>
+        <button id="submit-create-room-btn" type="button" class="btn-primary">
+          <span>Buat & Masuk Room</span>
+          <i class="ri-arrow-right-line"></i>
+        </button>
+      </div>
+
+      <!-- Form Join Room -->
+      <div id="join-room-panel" class="hidden">
+        <div class="input-group">
+          <i class="ri-user-smile-line"></i>
+          <input type="text" id="join-name-input" placeholder="Nama Kamu" maxlength="15">
+        </div>
+        <div class="input-group">
+          <i class="ri-key-2-line"></i>
+          <input type="text" id="join-room-code-input" placeholder="Masukkan Kode Room Teman" maxlength="15">
+        </div>
+        <button id="submit-join-room-btn" type="button" class="btn-primary">
+          <span>Join Room Sekarang</span>
+          <i class="ri-login-box-line"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Tambah Zona (Rumah, Sekolah, dll) -->
+  <div id="zone-modal" class="overlay hidden">
+    <div class="glass-card">
+      <div class="badge-pill">AUTO ARRIVAL ZONE</div>
+      <h3>Tandai Lokasi Penting</h3>
+      <p class="subtitle">Otomatis kirim notifikasi <b>"Sudah sampai di [Nama Tempat]"</b> saat anggota masuk area ini.</p>
+      
+      <div class="preset-zones">
+        <button type="button" class="preset-tag" data-zname="Rumah">🏠 Rumah</button>
+        <button type="button" class="preset-tag" data-zname="Sekolah">🏫 Sekolah</button>
+        <button type="button" class="preset-tag" data-zname="Tongkrongan">☕ Tongkrongan</button>
+      </div>
+
+      <div class="input-group">
+        <i class="ri-map-pin-2-line"></i>
+        <input type="text" id="zone-name-input" placeholder="Atau ketik nama tempat..." maxlength="20">
+      </div>
+
+      <div class="input-group">
+        <i class="ri-compass-3-line"></i>
+        <input type="number" id="zone-radius-input" value="100" min="30" max="2000" placeholder="Radius (meter)">
+      </div>
+
+      <div class="modal-btn-row">
+        <button id="cancel-zone-btn" class="btn-secondary">Batal</button>
+        <button id="save-zone-btn" class="btn-primary">Simpan Lokasi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SOS Banner -->
+  <div id="sos-banner" class="sos-banner hidden">
+    <div class="sos-banner-inner">
+      <i class="ri-alarm-warning-fill"></i>
+      <div>
+        <strong id="sos-sender-title">DARURAT SOS!</strong>
+        <p id="sos-sender-desc">Butuh bantuan segera!</p>
+      </div>
+      <button id="dismiss-sos-btn">Lacak</button>
+    </div>
+  </div>
+
+  <!-- Floating Toast Notifikasi di Dalam Layar -->
+  <div id="ping-toast" class="ping-toast">
+    <div class="ping-icon"><i class="ri-chat-smile-3-fill"></i></div>
+    <div class="ping-content">
+      <strong id="ping-sender">DAMZ TRACK</strong>
+      <p id="ping-text">Pesan masuk</p>
+    </div>
+  </div>
+
+  <!-- Top HUD -->
+  <header class="top-hud">
+    <div class="room-pill">
+      <span class="live-indicator"></span>
+      <span id="room-display">ROOM: -</span>
+      <button id="copy-room-btn" title="Salin Kode Room"><i class="ri-file-copy-line"></i></button>
+    </div>
+    
+    <div class="hud-actions">
+      <button id="add-zone-btn" class="icon-btn zone-btn" title="Tandai Rumah/Sekolah"><i class="ri-home-heart-line"></i></button>
+      <button id="toggle-map-btn" class="icon-btn" title="Ganti Peta Jalan / Satelit"><i class="ri-earth-line"></i></button>
+      <button id="recenter-btn" class="icon-btn" title="Fokus Lokasi Saya"><i class="ri-focus-3-line"></i></button>
+      <button id="stop-btn" class="icon-btn danger" title="Kembali ke Menu Room"><i class="ri-shut-down-line"></i></button>
+    </div>
+  </header>
+
+  <!-- Quick Ping Bar -->
+  <div class="quick-ping-bar">
+    <button id="sos-trigger-btn" class="ping-chip sos-chip">🚨 SOS</button>
+    <button class="ping-chip" data-msg="❤️ Lagi mikirin kamu nih!">❤️ Kangen</button>
+    <button class="ping-chip" data-msg="👀 Lagi di mana sekarang?">👀 Di Mana?</button>
+    <button class="ping-chip" data-msg="🛵 Aku OTW ya!">🛵 OTW</button>
+    <button class="ping-chip" data-msg="🏠 Aku sudah sampai rumah dengan selamat!">🏠 Sampai Rumah</button>
+  </div>
+
+  <!-- Peta -->
+  <div id="map"></div>
+
+  <!-- Bottom Sheet: Kirim Pesan Bebas + Telemetry Anggota -->
+  <section class="bottom-sheet">
+    <form id="custom-msg-form" class="msg-input-bar">
+      <input type="text" id="custom-msg-input" placeholder="Ketik pesan notifikasi ke HP dia..." maxlength="120" autocomplete="off">
+      <button type="submit" id="send-msg-btn" title="Kirim Notifikasi">
+        <i class="ri-send-plane-2-fill"></i>
+      </button>
+    </form>
+
+    <div class="sheet-header">
+      <div class="sheet-title">
+        <i class="ri-radar-fill"></i>
+        <span>ANGGOTA (<span id="member-count">0</span>) • ZONA (<span id="zone-count">0</span>)</span>
+      </div>
+      <span class="gps-accuracy" id="gps-status">GPS: Mencari...</span>
+    </div>
+    
+    <div id="member-cards" class="member-cards-scroll"></div>
+  </section>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="app.js"></script>
+</body>
+</html>
