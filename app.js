@@ -108,12 +108,14 @@ async function pushMyLocationToDb(lat, lng, speed = null) {
   if (!activeRoom || !currentUser) return;
   const cleanCode = String(activeRoom.room_code).trim().toUpperCase();
   const meta = currentUser.user_metadata || {};
+  const namaUser = meta.full_name || currentUser.email;
   const bat = await readBatteryNow();
 
   const rowData = {
     room_code: cleanCode,
-    user_id: currentUser.id,
-    user_name: meta.full_name || currentUser.email,
+    user_id: String(currentUser.id),
+    display_name: namaUser,
+    user_name: namaUser,
     user_avatar: meta.avatar_url || '',
     latitude: lat,
     longitude: lng,
@@ -122,18 +124,16 @@ async function pushMyLocationToDb(lat, lng, speed = null) {
     updated_at: new Date().toISOString()
   };
 
-  // 1. Coba upsert langsung
   const { error: upsertErr } = await supabaseClient
     .from('user_locations')
     .upsert(rowData, { onConflict: 'room_code,user_id' });
 
-  // 2. Fallback otomatis update -> insert jika constraint lama berbeda
   if (upsertErr) {
     const { data: updatedRows } = await supabaseClient
       .from('user_locations')
       .update(rowData)
       .eq('room_code', cleanCode)
-      .eq('user_id', currentUser.id)
+      .eq('user_id', String(currentUser.id))
       .select('user_id');
 
     if (!updatedRows || updatedRows.length === 0) {
@@ -146,7 +146,7 @@ async function pushMyLocationToDb(lat, lng, speed = null) {
       .from('room_members')
       .update({ battery: bat })
       .eq('room_code', cleanCode)
-      .eq('user_id', currentUser.id);
+      .eq('user_id', String(currentUser.id));
   }
 }
 
@@ -687,10 +687,11 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
   const membersMap = new Map();
 
   (membersRes.data || []).forEach(m => {
-    if (!m.user_id) return;
-    membersMap.set(m.user_id, {
-      user_id: m.user_id,
-      user_name: m.user_name || 'Anggota',
+    const uid = m.user_id ? String(m.user_id) : '';
+    if (!uid) return;
+    membersMap.set(uid, {
+      user_id: uid,
+      user_name: m.display_name || m.user_name || 'Anggota',
       user_avatar: m.user_avatar || '',
       latitude: null,
       longitude: null,
@@ -701,18 +702,19 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
   });
 
   (locsRes.data || []).forEach(loc => {
-    if (!loc.user_id) return;
-    const existing = membersMap.get(loc.user_id) || {
-      user_id: loc.user_id,
-      user_name: loc.user_name || 'Anggota',
+    const uid = loc.user_id ? String(loc.user_id) : '';
+    if (!uid) return;
+    const existing = membersMap.get(uid) || {
+      user_id: uid,
+      user_name: loc.display_name || loc.user_name || 'Anggota',
       user_avatar: ''
     };
     const latNum = loc.latitude !== null && loc.latitude !== undefined ? Number(loc.latitude) : NaN;
     const lngNum = loc.longitude !== null && loc.longitude !== undefined ? Number(loc.longitude) : NaN;
 
-    membersMap.set(loc.user_id, {
+    membersMap.set(uid, {
       ...existing,
-      user_name: loc.user_name || existing.user_name,
+      user_name: loc.display_name || loc.user_name || existing.user_name,
       user_avatar: loc.user_avatar || existing.user_avatar || '',
       latitude: Number.isFinite(latNum) ? latNum : existing.latitude,
       longitude: Number.isFinite(lngNum) ? lngNum : existing.longitude,
@@ -723,13 +725,14 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
   });
 
   if (currentUser) {
+    const uid = String(currentUser.id);
     const meta = currentUser.user_metadata || {};
-    const cur = membersMap.get(currentUser.id) || {
-      user_id: currentUser.id,
+    const cur = membersMap.get(uid) || {
+      user_id: uid,
       user_name: meta.full_name || currentUser.email,
       user_avatar: meta.avatar_url || ''
     };
-    membersMap.set(currentUser.id, {
+    membersMap.set(uid, {
       ...cur,
       user_name: meta.full_name || currentUser.email,
       user_avatar: meta.avatar_url || cur.user_avatar || '',
@@ -755,7 +758,7 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
   });
 
   allMembers.forEach(member => {
-    const isMe = currentUser && member.user_id === currentUser.id;
+    const isMe = currentUser && member.user_id === String(currentUser.id);
     const motionText = detectMotionLabel(member);
     const batteryVal = isMe && currentBatteryPercent !== null
       ? currentBatteryPercent
