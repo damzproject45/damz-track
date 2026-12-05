@@ -2,6 +2,9 @@ const SUPABASE_URL = 'https://bwisdglenlxnudinzxdh.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_VLqk0biqmhQTu7TmADVDsQ_MBJ4F3ut';
 const VAPID_PUBLIC_KEY = 'BKHdPZQWWNnX974pT0P1_xqWhNezX6vWPEGDM1N0D9puAwPhXSj0n_Clows7kSnOK12YJ5SF045z6bFb9a1e1U';
 
+const STORAGE_ACTIVE_ROOM = 'damz_active_room_code';
+const STORAGE_MY_ROOMS = 'damz_my_rooms_cache';
+
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
 });
@@ -13,13 +16,125 @@ let markers = {};
 let gpsWatchId = null;
 let realtimeChannel = null;
 let modalMode = 'create';
+let lastMyLocation = null;
+let lastKnownCoordsByUser = {};
+let currentBatteryPercent = null;
+let pingToastTimer = null;
 
 function showScreen(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
 }
 
+function getCachedRooms() {
+  try {
+    const raw = localStorage.getItem(STORAGE_MY_ROOMS);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRoomToCache(room) {
+  if (!room || !room.room_code) return;
+  const current = getCachedRooms();
+  const filtered = current.filter(r => r.room_code !== room.room_code);
+  filtered.unshift({
+    id: room.id || null,
+    room_code: room.room_code,
+    room_name: room.room_name || `Room ${room.room_code}`
+  });
+  localStorage.setItem(STORAGE_MY_ROOMS, JSON.stringify(filtered.slice(0, 25)));
+}
+
+function setActiveRoomStorage(roomCode) {
+  if (roomCode) {
+    localStorage.setItem(STORAGE_ACTIVE_ROOM, roomCode);
+  } else {
+    localStorage.removeItem(STORAGE_ACTIVE_ROOM);
+  }
+}
+
+async function initBatteryStatus() {
+  const dashBattery = document.getElementById('dash-battery-status');
+  if (!('getBattery' in navigator)) {
+    if (dashBattery) dashBattery.textContent = 'Auto';
+    return;
+  }
+  try {
+    const battery = await navigator.getBattery();
+    const updateBattery = () => {
+      currentBatteryPercent = Math.round(battery.level * 100);
+      if (dashBattery) {
+        dashBattery.textContent = `${currentBatteryPercent}%${battery.charging ? ' ⚡' : ''}`;
+      }
+    };
+    updateBattery();
+    battery.addEventListener('levelchange', updateBattery);
+    battery.addEventListener('chargingchange', updateBattery);
+  } catch {
+    if (dashBattery) dashBattery.textContent = 'Auto';
+  }
+}
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = d => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function detectMotionLabel(loc) {
+  const prev = lastKnownCoordsByUser[loc.user_id];
+  const nowMs = loc.updated_at ? new Date(loc.updated_at).getTime() : Date.now();
+  let speedMps = typeof loc.speed === 'number' && !Number.isNaN(loc.speed) && loc.speed >= 0
+    ? loc.speed
+    : null;
+
+  if (speedMps === null && prev && typeof loc.latitude === 'number' && typeof loc.longitude === 'number') {
+    const dtSec = Math.max((nowMs - prev.ts) / 1000, 1);
+    const distM = haversineMeters(prev.lat, prev.lng, loc.latitude, loc.longitude);
+    if (dtSec <= 120) {
+      speedMps = distM / dtSec;
+    }
+  }
+
+  if (typeof loc.latitude === 'number' && typeof loc.longitude === 'number') {
+    lastKnownCoordsByUser[loc.user_id] = {
+      lat: loc.latitude,
+      lng: loc.longitude,
+      ts: nowMs
+    };
+  }
+
+  if (speedMps === null || speedMps < 0.6) return 'Diam';
+  if (speedMps < 2.8) return 'Berjalan';
+  if (speedMps < 6.0) return 'Berlari';
+  return 'Berkendara';
+}
+
+function showPingToast(sender, message) {
+  const toast = document.getElementById('ping-toast');
+  const txt = document.getElementById('ping-toast-text');
+  if (!toast || !txt) return;
+  const isSos = /sos/i.test(message);
+  toast.classList.toggle('sos-alert', isSos);
+  txt.textContent = `${sender}: ${message}`;
+  toast.classList.remove('hidden');
+  clearTimeout(pingToastTimer);
+  pingToastTimer = setTimeout(() => {
+    toast.classList.add('hidden');
+  }, 4500);
+}
+
 window.addEventListener('DOMContentLoaded', () => {
+  initBatteryStatus();
   let progress = 0;
   const bar = document.getElementById('splash-bar');
   const txt = document.getElementById('splash-percent');
@@ -38,18 +153,19 @@ async function checkSession() {
   const { data: { session } } = await supabaseClient.auth.getSession();
   if (session?.user) {
     currentUser = session.user;
-    onLoggedIn();
+    await onLoggedIn();
   } else {
     showScreen('screen-login');
   }
 }
 
-supabaseClient.auth.onAuthStateChange((event, session) => {
+supabaseClient.auth.onAuthStateChange(async (event, session) => {
   if (event === 'SIGNED_IN' && session?.user) {
     currentUser = session.user;
-    onLoggedIn();
+    await onLoggedIn();
   } else if (event === 'SIGNED_OUT') {
     currentUser = null;
+    leaveRoomCleanup(false);
     showScreen('screen-login');
   }
 });
@@ -58,9 +174,30 @@ async function onLoggedIn() {
   const meta = currentUser.user_metadata || {};
   document.getElementById('user-name').textContent = meta.full_name || currentUser.email;
   document.getElementById('user-avatar').src = meta.avatar_url || 'splash.jpeg';
-  showScreen('screen-dashboard');
-  await loadMyRooms();
+
+  const rooms = await loadMyRooms();
   await registerPushNotification();
+
+  const savedCode = localStorage.getItem(STORAGE_ACTIVE_ROOM);
+  if (savedCode && !activeRoom) {
+    const matched = rooms.find(r => r.room_code === savedCode);
+    if (matched) {
+      await enterRoom(matched, false);
+      return;
+    }
+    const { data: roomFromDb } = await supabaseClient
+      .from('rooms')
+      .select('*')
+      .eq('room_code', savedCode)
+      .single();
+    if (roomFromDb) {
+      saveRoomToCache(roomFromDb);
+      await enterRoom(roomFromDb, false);
+      return;
+    }
+  }
+
+  showScreen('screen-dashboard');
 }
 
 document.getElementById('btn-google-login').addEventListener('click', async () => {
@@ -71,16 +208,26 @@ document.getElementById('btn-google-login').addEventListener('click', async () =
 });
 
 document.getElementById('btn-logout').addEventListener('click', async () => {
-  leaveRoomCleanup();
+  leaveRoomCleanup(true);
   await supabaseClient.auth.signOut();
 });
 
 async function registerPushNotification() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  const pushStatusEl = document.getElementById('dash-push-status');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    if (pushStatusEl) pushStatusEl.textContent = 'WebView';
+    return;
+  }
+
+  if (Notification.permission === 'granted' && pushStatusEl) {
+    pushStatusEl.textContent = 'Aktif';
+  } else if (pushStatusEl) {
+    pushStatusEl.textContent = Notification.permission === 'denied' ? 'Diblokir' : 'Belum Aktif';
+  }
+
   try {
     const reg = await navigator.serviceWorker.register('/sw.js');
-    const perm = await Notification.requestPermission();
-    if (perm !== 'granted') return;
+    if (Notification.permission !== 'granted') return;
 
     const sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
@@ -92,10 +239,32 @@ async function registerPushNotification() {
       subscription: sub.toJSON(),
       updated_at: new Date().toISOString()
     }, { onConflict: 'user_id' });
+
+    if (pushStatusEl) pushStatusEl.textContent = 'Aktif';
   } catch (e) {
     console.warn('Push setup error:', e);
   }
 }
+
+document.getElementById('btn-enable-notif').addEventListener('click', async () => {
+  if (!('Notification' in window)) return;
+  const perm = await Notification.requestPermission();
+  if (perm === 'granted') {
+    await registerPushNotification();
+    alert('Notifikasi berhasil diaktifkan.');
+  } else {
+    alert('Izin notifikasi belum diberikan.');
+  }
+});
+
+document.getElementById('btn-quick-reenter').addEventListener('click', async () => {
+  const cached = getCachedRooms();
+  if (cached.length > 0) {
+    await enterRoom(cached[0]);
+  } else {
+    alert('Belum ada room tersimpan. Silakan buat atau gabung room dulu.');
+  }
+});
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -104,17 +273,8 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
 }
 
-async function loadMyRooms() {
+function renderRoomsList(rooms) {
   const listEl = document.getElementById('room-list');
-  listEl.innerHTML = '<p class="muted-text">Memuat daftar room...</p>';
-
-  const { data } = await supabaseClient
-    .from('room_members')
-    .select('room_code, rooms(id, room_code, room_name)')
-    .eq('user_id', currentUser.id)
-    .order('joined_at', { ascending: false });
-
-  const rooms = (data || []).map(x => x.rooms).filter(Boolean);
   if (!rooms.length) {
     listEl.innerHTML = '<p class="muted-text">Belum ada room. Klik <b>+ Buat Room</b> untuk membuat room seperti "tes seto" atau "tes pacar".</p>';
     return;
@@ -134,6 +294,36 @@ async function loadMyRooms() {
     card.addEventListener('click', () => enterRoom(room));
     listEl.appendChild(card);
   });
+}
+
+async function loadMyRooms() {
+  const cached = getCachedRooms();
+  renderRoomsList(cached);
+
+  if (!currentUser) return cached;
+
+  const { data } = await supabaseClient
+    .from('room_members')
+    .select('room_code, rooms(id, room_code, room_name)')
+    .eq('user_id', currentUser.id)
+    .order('joined_at', { ascending: false });
+
+  const dbRooms = (data || []).map(x => x.rooms).filter(Boolean);
+  const mergedMap = new Map();
+  [...dbRooms, ...cached].forEach(r => {
+    if (r && r.room_code && !mergedMap.has(r.room_code)) {
+      mergedMap.set(r.room_code, {
+        id: r.id || null,
+        room_code: r.room_code,
+        room_name: r.room_name || `Room ${r.room_code}`
+      });
+    }
+  });
+
+  const merged = Array.from(mergedMap.values());
+  localStorage.setItem(STORAGE_MY_ROOMS, JSON.stringify(merged.slice(0, 25)));
+  renderRoomsList(merged);
+  return merged;
 }
 
 document.getElementById('btn-refresh-rooms').addEventListener('click', loadMyRooms);
@@ -173,23 +363,27 @@ document.getElementById('btn-submit-modal').addEventListener('click', async () =
       .single();
     if (error) return alert('Gagal membuat room: ' + error.message);
 
+    saveRoomToCache(room);
     await saveMembership(room);
     modal.classList.add('hidden');
     await loadMyRooms();
-    enterRoom(room);
+    await enterRoom(room);
   } else {
     const code = inputCode.value.trim().toUpperCase();
     const { data: room } = await supabaseClient.from('rooms').select('*').eq('room_code', code).single();
     if (!room) return alert('Kode room tidak ditemukan.');
 
+    saveRoomToCache(room);
     await saveMembership(room);
     modal.classList.add('hidden');
     await loadMyRooms();
-    enterRoom(room);
+    await enterRoom(room);
   }
 });
 
 async function saveMembership(room) {
+  if (!currentUser) return;
+  saveRoomToCache(room);
   const meta = currentUser.user_metadata || {};
   await supabaseClient.from('room_members').upsert({
     room_id: room.id,
@@ -200,8 +394,11 @@ async function saveMembership(room) {
   }, { onConflict: 'room_code,user_id' });
 }
 
-async function enterRoom(room) {
+async function enterRoom(room, shouldCenterMe = true) {
   activeRoom = room;
+  setActiveRoomStorage(room.room_code);
+  saveRoomToCache(room);
+
   document.getElementById('active-room-name').textContent = room.room_name;
   document.getElementById('active-room-code').textContent = `KODE: ${room.room_code}`;
   document.getElementById('last-ping-text').textContent = 'Belum ada pesan';
@@ -216,34 +413,102 @@ async function enterRoom(room) {
   } else {
     setTimeout(() => mapInstance.invalidateSize(), 200);
   }
-  await fetchLocations(room.room_code);
+
+  await saveMembership(room);
+  await syncRoomMembersAndLocations(room.room_code, shouldCenterMe);
+
+  if (realtimeChannel) {
+    supabaseClient.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
 
   realtimeChannel = supabaseClient
     .channel(`room-${room.room_code}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'user_locations', filter: `room_code=eq.${room.room_code}` }, () => fetchLocations(room.room_code))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'room_members', filter: `room_code=eq.${room.room_code}` }, () => syncRoomMembersAndLocations(room.room_code, false))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'user_locations', filter: `room_code=eq.${room.room_code}` }, () => syncRoomMembersAndLocations(room.room_code, false))
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'room_pings', filter: `room_code=eq.${room.room_code}` }, (payload) => {
       const p = payload.new;
       document.getElementById('last-ping-text').textContent = `${p.sender_name}: ${p.message}`;
+      showPingToast(p.sender_name, p.message);
     })
     .subscribe();
 
+  if (gpsWatchId !== null) {
+    navigator.geolocation.clearWatch(gpsWatchId);
+    gpsWatchId = null;
+  }
+
+  const dashGps = document.getElementById('dash-gps-status');
   if ('geolocation' in navigator) {
+    if (dashGps) dashGps.textContent = 'GPS Aktif';
     gpsWatchId = navigator.geolocation.watchPosition(async (pos) => {
+      if (!activeRoom || !currentUser) return;
+      lastMyLocation = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude
+      };
       const meta = currentUser.user_metadata || {};
-      await supabaseClient.from('user_locations').upsert({
-        room_code: room.room_code,
+      const payload = {
+        room_code: activeRoom.room_code,
         user_id: currentUser.id,
         user_name: meta.full_name || currentUser.email,
         latitude: pos.coords.latitude,
         longitude: pos.coords.longitude,
         updated_at: new Date().toISOString()
-      }, { onConflict: 'room_code,user_id' });
+      };
+
+      const { error } = await supabaseClient
+        .from('user_locations')
+        .upsert(payload, { onConflict: 'room_code,user_id' });
+
+      if (error) {
+        await supabaseClient
+          .from('user_locations')
+          .upsert({
+            room_code: activeRoom.room_code,
+            user_id: currentUser.id,
+            user_name: meta.full_name || currentUser.email,
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'room_code,user_id' });
+      }
+
+      if (shouldCenterMe && mapInstance) {
+        mapInstance.setView([pos.coords.latitude, pos.coords.longitude], 16);
+        shouldCenterMe = false;
+      }
     }, (err) => console.warn(err), { enableHighAccuracy: true, maximumAge: 3000 });
+  } else if (dashGps) {
+    dashGps.textContent = 'Tidak Didukung';
   }
 }
 
+document.getElementById('btn-focus-me').addEventListener('click', () => {
+  if (!mapInstance) return;
+  if (lastMyLocation) {
+    mapInstance.flyTo([lastMyLocation.lat, lastMyLocation.lng], 16);
+  } else if ('geolocation' in navigator) {
+    navigator.geolocation.getCurrentPosition((pos) => {
+      lastMyLocation = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      mapInstance.flyTo([pos.coords.latitude, pos.coords.longitude], 16);
+    });
+  }
+});
+
+document.getElementById('btn-sos').addEventListener('click', () => {
+  sendPing('🚨 SOS! Butuh bantuan segera!');
+});
+
+document.querySelectorAll('.quick-ping-btn[data-ping]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const msg = btn.getAttribute('data-ping');
+    if (msg) sendPing(msg);
+  });
+});
+
 document.getElementById('btn-back-hub').addEventListener('click', async () => {
-  leaveRoomCleanup();
+  leaveRoomCleanup(true);
   showScreen('screen-dashboard');
   await loadMyRooms();
 });
@@ -272,9 +537,14 @@ async function sendPing(text) {
     sender_name: meta.full_name || currentUser.email,
     message: text
   });
+  document.getElementById('last-ping-text').textContent = `${meta.full_name || currentUser.email}: ${text}`;
+  showPingToast(meta.full_name || currentUser.email, text);
 }
 
-function leaveRoomCleanup() {
+function leaveRoomCleanup(clearSavedRoom = false) {
+  if (clearSavedRoom) {
+    setActiveRoomStorage(null);
+  }
   if (gpsWatchId !== null) navigator.geolocation.clearWatch(gpsWatchId);
   gpsWatchId = null;
   if (realtimeChannel) supabaseClient.removeChannel(realtimeChannel);
@@ -284,27 +554,134 @@ function leaveRoomCleanup() {
   activeRoom = null;
 }
 
-async function fetchLocations(roomCode) {
-  const { data } = await supabaseClient.from('user_locations').select('*').eq('room_code', roomCode);
-  if (!data) return;
+function buildAvatarDivIcon(member, motionText, batteryText) {
+  const initials = (member.user_name || 'U')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(w => w[0]?.toUpperCase() || '')
+    .join('') || 'U';
 
+  const avatarHtml = member.user_avatar
+    ? `<img src="${member.user_avatar}" alt="${member.user_name}" onerror="this.style.display='none';this.parentNode.textContent='${initials}';" />`
+    : initials;
+
+  return L.divIcon({
+    className: '',
+    iconSize: [110, 74],
+    iconAnchor: [55, 55],
+    html: `
+      <div class="damz-marker-wrap">
+        <div class="damz-marker-badge">${member.user_name}</div>
+        <div class="damz-marker-avatar">${avatarHtml}</div>
+        <div class="damz-marker-meta">${motionText} • 🔋 ${batteryText}</div>
+      </div>
+    `
+  });
+}
+
+async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
+  if (!roomCode) return;
+
+  const [membersRes, locsRes] = await Promise.all([
+    supabaseClient.from('room_members').select('*').eq('room_code', roomCode),
+    supabaseClient.from('user_locations').select('*').eq('room_code', roomCode)
+  ]);
+
+  const membersMap = new Map();
+
+  (membersRes.data || []).forEach(m => {
+    if (!m.user_id) return;
+    membersMap.set(m.user_id, {
+      user_id: m.user_id,
+      user_name: m.user_name || 'Anggota',
+      user_avatar: m.user_avatar || '',
+      latitude: null,
+      longitude: null,
+      speed: null,
+      battery: null,
+      updated_at: m.joined_at || null
+    });
+  });
+
+  (locsRes.data || []).forEach(loc => {
+    if (!loc.user_id) return;
+    const existing = membersMap.get(loc.user_id) || {
+      user_id: loc.user_id,
+      user_name: loc.user_name || 'Anggota',
+      user_avatar: ''
+    };
+    membersMap.set(loc.user_id, {
+      ...existing,
+      user_name: loc.user_name || existing.user_name,
+      latitude: loc.latitude,
+      longitude: loc.longitude,
+      speed: typeof loc.speed === 'number' ? loc.speed : existing.speed,
+      battery: typeof loc.battery === 'number' ? loc.battery : existing.battery,
+      updated_at: loc.updated_at || existing.updated_at
+    });
+  });
+
+  if (currentUser && !membersMap.has(currentUser.id)) {
+    const meta = currentUser.user_metadata || {};
+    membersMap.set(currentUser.id, {
+      user_id: currentUser.id,
+      user_name: meta.full_name || currentUser.email,
+      user_avatar: meta.avatar_url || '',
+      latitude: lastMyLocation ? lastMyLocation.lat : null,
+      longitude: lastMyLocation ? lastMyLocation.lng : null,
+      speed: 0,
+      battery: currentBatteryPercent,
+      updated_at: new Date().toISOString()
+    });
+  }
+
+  const allMembers = Array.from(membersMap.values());
   const chips = document.getElementById('member-chips');
   chips.innerHTML = '';
-  document.getElementById('member-count').textContent = data.length;
+  document.getElementById('member-count').textContent = allMembers.length;
 
-  data.forEach(loc => {
+  const activeIds = new Set(allMembers.map(m => m.user_id));
+  Object.keys(markers).forEach(uid => {
+    if (!activeIds.has(uid) && mapInstance) {
+      mapInstance.removeLayer(markers[uid]);
+      delete markers[uid];
+    }
+  });
+
+  allMembers.forEach(member => {
+    const isMe = currentUser && member.user_id === currentUser.id;
+    const motionText = detectMotionLabel(member);
+    const batteryVal = isMe && currentBatteryPercent !== null
+      ? currentBatteryPercent
+      : (typeof member.battery === 'number' ? member.battery : null);
+    const batteryText = batteryVal !== null ? `${batteryVal}%` : '--%';
+
     const el = document.createElement('span');
     el.className = 'chip';
-    el.textContent = loc.user_id === currentUser.id ? `${loc.user_name} (Kamu)` : loc.user_name;
+    const labelName = isMe ? `${member.user_name} (Kamu)` : member.user_name;
+    el.textContent = `${labelName} • ${motionText} • 🔋 ${batteryText}`;
+    el.addEventListener('click', () => {
+      if (typeof member.latitude === 'number' && typeof member.longitude === 'number' && mapInstance) {
+        mapInstance.flyTo([member.latitude, member.longitude], 16);
+      }
+    });
     chips.appendChild(el);
 
-    if (loc.latitude && loc.longitude && mapInstance) {
-      if (markers[loc.user_id]) {
-        markers[loc.user_id].setLatLng([loc.latitude, loc.longitude]);
+    if (typeof member.latitude === 'number' && typeof member.longitude === 'number' && mapInstance) {
+      const icon = buildAvatarDivIcon(member, motionText, batteryText);
+      const popupText = `<b>${labelName}</b><br/>Status: ${motionText}<br/>Baterai: ${batteryText}`;
+      if (markers[member.user_id]) {
+        markers[member.user_id].setLatLng([member.latitude, member.longitude]);
+        markers[member.user_id].setIcon(icon);
+        markers[member.user_id].setPopupContent(popupText);
       } else {
-        markers[loc.user_id] = L.marker([loc.latitude, loc.longitude]).addTo(mapInstance).bindPopup(`<b>${loc.user_name}</b>`);
+        markers[member.user_id] = L.marker([member.latitude, member.longitude], { icon })
+          .addTo(mapInstance)
+          .bindPopup(popupText);
       }
-      if (loc.user_id === currentUser.id) mapInstance.setView([loc.latitude, loc.longitude], 16);
+      if (isMe && centerOnMe) {
+        mapInstance.setView([member.latitude, member.longitude], 16);
+      }
     }
   });
 }

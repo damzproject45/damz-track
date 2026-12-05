@@ -48,12 +48,37 @@
     </header>
 
     <main class="dash-body">
+      <!-- Ringkasan Status Real-Time ala Aplikasi Pelacak -->
+      <div class="live-status-strip glass-card">
+        <div class="status-item">
+          <i class="ri-radar-line"></i>
+          <div>
+            <small>Radar GPS</small>
+            <strong id="dash-gps-status">Siap Dilacak</strong>
+          </div>
+        </div>
+        <div class="status-item">
+          <i class="ri-battery-2-charge-line"></i>
+          <div>
+            <small>Baterai Perangkat</small>
+            <strong id="dash-battery-status">--%</strong>
+          </div>
+        </div>
+        <div class="status-item">
+          <i class="ri-notification-3-line"></i>
+          <div>
+            <small>Notifikasi</small>
+            <strong id="dash-push-status">Mengecek...</strong>
+          </div>
+        </div>
+      </div>
+
       <div class="quick-actions">
         <button id="btn-open-create" class="action-card">
           <span class="action-icon">+</span>
           <div>
             <strong>Buat Room</strong>
-            <small>Misal: tes seto, tes pacar</small>
+            <small>Misal: lokasi pasangan</small>
           </div>
         </button>
         <button id="btn-open-join" class="action-card">
@@ -62,6 +87,17 @@
             <strong>Gabung Kode</strong>
             <small>Masukkan kode room</small>
           </div>
+        </button>
+      </div>
+
+      <div class="feature-highlights">
+        <button id="btn-quick-reenter" class="highlight-card">
+          <i class="ri-compass-3-line"></i>
+          <span>Lanjut Room Terakhir</span>
+        </button>
+        <button id="btn-enable-notif" class="highlight-card">
+          <i class="ri-alarm-warning-line"></i>
+          <span>Aktifkan Notif</span>
         </button>
       </div>
 
@@ -77,7 +113,7 @@
   <div id="modal-room" class="modal hidden">
     <div class="glass-card modal-box">
       <h3 id="modal-title">Buat Room Baru</h3>
-      <input type="text" id="input-room-name" placeholder="Nama Room (misal: tes pacar)" class="input-field" />
+      <input type="text" id="input-room-name" placeholder="Nama Room (misal: lokasi pasangan)" class="input-field" />
       <input type="text" id="input-room-code" placeholder="Kode Room (6 karakter)" maxlength="6" class="input-field hidden" />
       <div class="modal-actions">
         <button id="btn-cancel-modal" class="btn-secondary">Batal</button>
@@ -97,14 +133,40 @@
       <button id="btn-copy-code" class="btn-mini">Salin</button>
     </div>
 
+    <!-- Banner Ping / SOS Masuk -->
+    <div id="ping-toast" class="ping-toast hidden">
+      <i class="ri-broadcast-line"></i>
+      <span id="ping-toast-text"></span>
+    </div>
+
+    <!-- Tombol Aksi Cepat di Sisi Kanan Peta -->
+    <div class="map-floating-controls">
+      <button id="btn-focus-me" class="fab-btn fab-focus" title="Fokus ke Lokasi Saya">
+        <i class="ri-crosshair-2-line"></i>
+        <span>Lokasi Saya</span>
+      </button>
+      <button id="btn-sos" class="fab-btn fab-sos" title="Kirim Sinyal Darurat SOS">
+        <i class="ri-alarm-warning-fill"></i>
+        <span>SOS</span>
+      </button>
+    </div>
+
     <div id="map"></div>
 
     <div class="map-bottom-drawer glass-panel">
+      <!-- Baris Tombol Ping Cepat -->
+      <div class="quick-ping-row">
+        <button type="button" class="quick-ping-btn" data-ping="Aku kangen ❤️">Aku Kangen</button>
+        <button type="button" class="quick-ping-btn" data-ping="Kamu dimana?">Kamu Dimana</button>
+        <button type="button" class="quick-ping-btn" data-ping="OTW sekarang!">OTW</button>
+        <button type="button" class="quick-ping-btn btn-ping" id="btn-arrived">Aku Dah Sampe!</button>
+      </div>
+
       <div class="ping-bar">
-        <button id="btn-arrived" class="btn-ping">Aku Dah Sampe!</button>
         <input type="text" id="input-ping-msg" placeholder="Kirim pesan cepat..." class="input-ping" />
         <button id="btn-send-ping" class="btn-mini">Kirim</button>
       </div>
+
       <h4>Anggota (<span id="member-count">0</span>) • <span id="last-ping-text">Belum ada pesan</span></h4>
       <div id="member-chips" class="member-chips"></div>
     </div>

@@ -1,6 +1,6 @@
 :root {
   --bg-dark: #070b14;
-  --glass-bg: rgba(17, 25, 40, 0.82);
+  --glass-bg: rgba(17, 25, 40, 0.84);
   --glass-border: rgba(0, 240, 255, 0.24);
   --neon-cyan: #00f0ff;
   --text-main: #f1f5f9;
@@ -190,11 +190,46 @@ body {
   flex: 1;
 }
 
+.live-status-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  margin-bottom: 14px;
+}
+
+.status-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.65);
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.status-item i {
+  font-size: 1.15rem;
+  color: var(--neon-cyan);
+}
+
+.status-item small {
+  display: block;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+}
+
+.status-item strong {
+  font-size: 0.76rem;
+  color: var(--text-main);
+}
+
 .quick-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  margin-bottom: 20px;
+  margin-bottom: 12px;
 }
 
 .action-card {
@@ -203,7 +238,7 @@ body {
   gap: 10px;
   padding: 14px;
   border-radius: 16px;
-  background: rgba(30, 41, 59, 0.75);
+  background: rgba(30, 41, 59, 0.78);
   border: 1px solid var(--glass-border);
   color: var(--text-main);
   text-align: left;
@@ -220,6 +255,33 @@ body {
   display: block;
   color: var(--text-muted);
   font-size: 0.72rem;
+}
+
+.feature-highlights {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.highlight-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 240, 255, 0.08);
+  border: 1px solid rgba(0, 240, 255, 0.22);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.highlight-card i {
+  color: var(--neon-cyan);
+  font-size: 1rem;
 }
 
 .section-title-row {
@@ -255,6 +317,11 @@ body {
   justify-content: space-between;
   align-items: center;
   cursor: pointer;
+}
+
+.room-card-info h4 {
+  font-size: 0.96rem;
+  margin-bottom: 2px;
 }
 
 .room-card-info span {
@@ -350,6 +417,65 @@ body {
   color: var(--neon-cyan);
 }
 
+.ping-toast {
+  position: absolute;
+  top: 72px;
+  left: 12px;
+  right: 12px;
+  z-index: 520;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid var(--neon-cyan);
+  color: var(--text-main);
+  padding: 10px 14px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.ping-toast.sos-alert {
+  background: rgba(127, 29, 29, 0.95);
+  border-color: #f87171;
+  color: #fef2f2;
+}
+
+.map-floating-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 184px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fab-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--glass-border);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.fab-focus {
+  background: rgba(15, 23, 42, 0.92);
+  color: var(--neon-cyan);
+}
+
+.fab-sos {
+  background: #ef4444;
+  color: #ffffff;
+  border-color: rgba(254, 202, 202, 0.5);
+}
+
 #map {
   width: 100%;
   height: 100%;
@@ -366,6 +492,26 @@ body {
   padding: 12px 14px;
 }
 
+.quick-ping-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 8px;
+}
+
+.quick-ping-btn {
+  background: rgba(30, 41, 59, 0.92);
+  color: var(--text-main);
+  border: 1px solid rgba(0, 240, 255, 0.25);
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .ping-bar {
   display: flex;
   gap: 8px;
@@ -379,7 +525,7 @@ body {
   border-radius: 9px;
   padding: 7px 10px;
   font-weight: 700;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -412,5 +558,61 @@ body {
   padding: 6px 10px;
   border-radius: 99px;
   font-size: 0.76rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Marker Avatar + Status Gerak + Baterai */
+.damz-marker-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -85%);
+}
+
+.damz-marker-badge {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid var(--neon-cyan);
+  color: #f8fafc;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+  margin-bottom: 3px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.damz-marker-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--neon-cyan);
+  background: #0f172a;
+  color: var(--neon-cyan);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 13px;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 240, 255, 0.35);
+}
+
+.damz-marker-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.damz-marker-meta {
+  margin-top: 3px;
+  background: rgba(7, 11, 20, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 99px;
   white-space: nowrap;
 }
