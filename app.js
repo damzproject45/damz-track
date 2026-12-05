@@ -1,4 +1,4 @@
-const SUPABASE_URL = 'https://bwisdglenixnudinzxch.supabase.co';
+const SUPABASE_URL = 'https://bwisdglenlxnudinzxdh.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_VLqk0biqmhQTu7TmADVDsQ_MBJ4F3ut';
 const VAPID_PUBLIC_KEY = 'BKHdPZQWWNnX974pT0P1_xqWhNezX6vWPEGDM1N0D9puAwPhXSj0n_Clows7kSnOK12YJ5SF045z6bFb9a1e1U';
 
