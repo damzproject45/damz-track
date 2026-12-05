@@ -209,11 +209,13 @@ async function enterRoom(room) {
 
   if (!mapInstance) {
     mapInstance = L.map('map').setView([-6.2, 106.8], 15);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(mapInstance);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(mapInstance);
   } else {
     setTimeout(() => mapInstance.invalidateSize(), 200);
   }
-
   await fetchLocations(room.room_code);
 
   realtimeChannel = supabaseClient
