@@ -106,11 +106,12 @@ async function initBatteryStatus() {
 
 async function pushMyLocationToDb(lat, lng, speed = null) {
   if (!activeRoom || !currentUser) return;
+  const cleanCode = String(activeRoom.room_code).trim().toUpperCase();
   const meta = currentUser.user_metadata || {};
   const bat = await readBatteryNow();
 
-  const fullPayload = {
-    room_code: activeRoom.room_code,
+  const rowData = {
+    room_code: cleanCode,
     user_id: currentUser.id,
     user_name: meta.full_name || currentUser.email,
     user_avatar: meta.avatar_url || '',
@@ -121,29 +122,30 @@ async function pushMyLocationToDb(lat, lng, speed = null) {
     updated_at: new Date().toISOString()
   };
 
-  const { error } = await supabaseClient
+  // 1. Coba upsert langsung
+  const { error: upsertErr } = await supabaseClient
     .from('user_locations')
-    .upsert(fullPayload, { onConflict: 'room_code,user_id' });
+    .upsert(rowData, { onConflict: 'room_code,user_id' });
 
-  if (error) {
-    console.warn('Upsert full user_locations fallback:', error.message);
-    await supabaseClient
+  // 2. Fallback otomatis update -> insert jika constraint lama berbeda
+  if (upsertErr) {
+    const { data: updatedRows } = await supabaseClient
       .from('user_locations')
-      .upsert({
-        room_code: activeRoom.room_code,
-        user_id: currentUser.id,
-        user_name: meta.full_name || currentUser.email,
-        latitude: lat,
-        longitude: lng,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'room_code,user_id' });
+      .update(rowData)
+      .eq('room_code', cleanCode)
+      .eq('user_id', currentUser.id)
+      .select('user_id');
+
+    if (!updatedRows || updatedRows.length === 0) {
+      await supabaseClient.from('user_locations').insert(rowData);
+    }
   }
 
   if (typeof bat === 'number') {
     await supabaseClient
       .from('room_members')
       .update({ battery: bat })
-      .eq('room_code', activeRoom.room_code)
+      .eq('room_code', cleanCode)
       .eq('user_id', currentUser.id);
   }
 }
@@ -458,7 +460,7 @@ async function saveMembership(room) {
   const bat = await readBatteryNow();
   await supabaseClient.from('room_members').upsert({
     room_id: room.id,
-    room_code: room.room_code,
+    room_code: String(room.room_code).trim().toUpperCase(),
     user_id: currentUser.id,
     user_name: meta.full_name || currentUser.email,
     user_avatar: meta.avatar_url || '',
@@ -467,12 +469,15 @@ async function saveMembership(room) {
 }
 
 async function enterRoom(room, shouldCenterMe = true) {
-  activeRoom = room;
-  setActiveRoomStorage(room.room_code);
-  saveRoomToCache(room);
+  activeRoom = {
+    ...room,
+    room_code: String(room.room_code).trim().toUpperCase()
+  };
+  setActiveRoomStorage(activeRoom.room_code);
+  saveRoomToCache(activeRoom);
 
-  document.getElementById('active-room-name').textContent = room.room_name;
-  document.getElementById('active-room-code').textContent = `KODE: ${room.room_code}`;
+  document.getElementById('active-room-name').textContent = activeRoom.room_name;
+  document.getElementById('active-room-code').textContent = `KODE: ${activeRoom.room_code}`;
   document.getElementById('last-ping-text').textContent = 'Belum ada pesan';
   showScreen('screen-map');
 
@@ -482,19 +487,18 @@ async function enterRoom(room, shouldCenterMe = true) {
       maxZoom: 20
     }).setView([-6.2, 106.8], 17);
 
-    // Layer Peta Bangunan & Jalan Tajam (Carto Voyager HD + Esri World Imagery Detail)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
+    // Peta Jalan & Bangunan OpenStreetMap (Gratis, Jelas, Tanpa API Key)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 20,
       maxNativeZoom: 19,
-      attribution: '&copy; OpenStreetMap &copy; CARTO'
+      attribution: '&copy; OpenStreetMap'
     }).addTo(mapInstance);
   } else {
     setTimeout(() => mapInstance.invalidateSize(), 200);
   }
 
-  await saveMembership(room);
-  await syncRoomMembersAndLocations(room.room_code, shouldCenterMe);
+  await saveMembership(activeRoom);
+  await syncRoomMembersAndLocations(activeRoom.room_code, shouldCenterMe);
 
   if (realtimeChannel) {
     supabaseClient.removeChannel(realtimeChannel);
@@ -502,10 +506,10 @@ async function enterRoom(room, shouldCenterMe = true) {
   }
 
   realtimeChannel = supabaseClient
-    .channel(`room-${room.room_code}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'room_members', filter: `room_code=eq.${room.room_code}` }, () => syncRoomMembersAndLocations(room.room_code, false))
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'user_locations', filter: `room_code=eq.${room.room_code}` }, () => syncRoomMembersAndLocations(room.room_code, false))
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'room_pings', filter: `room_code=eq.${room.room_code}` }, (payload) => {
+    .channel(`room-${activeRoom.room_code}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'room_members', filter: `room_code=eq.${activeRoom.room_code}` }, () => syncRoomMembersAndLocations(activeRoom.room_code, false))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'user_locations', filter: `room_code=eq.${activeRoom.room_code}` }, () => syncRoomMembersAndLocations(activeRoom.room_code, false))
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'room_pings', filter: `room_code=eq.${activeRoom.room_code}` }, (payload) => {
       const p = payload.new;
       document.getElementById('last-ping-text').textContent = `${p.sender_name}: ${p.message}`;
       showPingToast(p.sender_name, p.message);
@@ -517,7 +521,7 @@ async function enterRoom(room, shouldCenterMe = true) {
     if (activeRoom) {
       syncRoomMembersAndLocations(activeRoom.room_code, false);
     }
-  }, 4000);
+  }, 3500);
 
   if (gpsWatchId !== null) {
     navigator.geolocation.clearWatch(gpsWatchId);
@@ -534,7 +538,7 @@ async function enterRoom(room, shouldCenterMe = true) {
         speed: pos.coords.speed
       };
       await pushMyLocationToDb(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
-      await syncRoomMembersAndLocations(room.room_code, shouldCenterMe);
+      await syncRoomMembersAndLocations(activeRoom.room_code, shouldCenterMe);
     }, (err) => console.warn(err), { enableHighAccuracy: true, timeout: 10000 });
 
     gpsWatchId = navigator.geolocation.watchPosition(async (pos) => {
@@ -656,7 +660,6 @@ function buildAvatarDivIcon(member, motionText, batteryText) {
     ? `<img src="${member.user_avatar}" alt="${member.user_name}" onerror="this.style.display='none';this.parentNode.textContent='${initials}';" />`
     : initials;
 
-  // iconAnchor [65, 68] menempatkan ujung panah bawah avatar persis di koordinat lat/lng
   return L.divIcon({
     className: '',
     iconSize: [130, 88],
@@ -680,9 +683,6 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
     supabaseClient.from('room_members').select('*').eq('room_code', cleanCode),
     supabaseClient.from('user_locations').select('*').eq('room_code', cleanCode)
   ]);
-
-  if (membersRes.error) console.warn('room_members fetch error:', membersRes.error.message);
-  if (locsRes.error) console.warn('user_locations fetch error:', locsRes.error.message);
 
   const membersMap = new Map();
 
