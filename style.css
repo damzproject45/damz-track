@@ -562,21 +562,22 @@ body {
   cursor: pointer;
 }
 
-/* Marker Avatar + Status Gerak + Baterai */
+/* Marker Avatar + Status Gerak + Baterai (Titik Akurat) */
 .damz-marker-wrap {
+  width: 130px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  transform: translate(-50%, -85%);
+  pointer-events: auto;
 }
 
 .damz-marker-badge {
-  background: rgba(15, 23, 42, 0.92);
+  background: rgba(15, 23, 42, 0.94);
   border: 1px solid var(--neon-cyan);
   color: #f8fafc;
   font-size: 10px;
   font-weight: 700;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 99px;
   white-space: nowrap;
   margin-bottom: 3px;
@@ -584,8 +585,8 @@ body {
 }
 
 .damz-marker-avatar {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: 3px solid var(--neon-cyan);
   background: #0f172a;
@@ -596,7 +597,8 @@ body {
   font-weight: 800;
   font-size: 13px;
   overflow: hidden;
-  box-shadow: 0 4px 14px rgba(0, 240, 255, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 240, 255, 0.45);
+  position: relative;
 }
 
 .damz-marker-avatar img {
@@ -605,14 +607,23 @@ body {
   object-fit: cover;
 }
 
+.damz-marker-pin-tip {
+  width: 0;
+  height: 0;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 9px solid var(--neon-cyan);
+  margin-top: -1px;
+}
+
 .damz-marker-meta {
   margin-top: 3px;
-  background: rgba(7, 11, 20, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #cbd5e1;
+  background: rgba(7, 11, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e2e8f0;
   font-size: 10px;
   font-weight: 600;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 99px;
   white-space: nowrap;
 }

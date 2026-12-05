@@ -14,6 +14,7 @@ let activeRoom = null;
 let mapInstance = null;
 let markers = {};
 let gpsWatchId = null;
+let syncPollTimer = null;
 let realtimeChannel = null;
 let modalMode = 'create';
 let lastMyLocation = null;
@@ -56,49 +57,76 @@ function setActiveRoomStorage(roomCode) {
   }
 }
 
+async function readBatteryNow() {
+  if (!('getBattery' in navigator)) return currentBatteryPercent;
+  try {
+    const battery = await navigator.getBattery();
+    currentBatteryPercent = Math.round(battery.level * 100);
+    const dashBattery = document.getElementById('dash-battery-status');
+    if (dashBattery) {
+      dashBattery.textContent = `${currentBatteryPercent}%${battery.charging ? ' ⚡' : ''}`;
+    }
+    return currentBatteryPercent;
+  } catch {
+    return currentBatteryPercent;
+  }
+}
+
 async function initBatteryStatus() {
   const dashBattery = document.getElementById('dash-battery-status');
   if (!('getBattery' in navigator)) {
-    if (dashBattery) dashBattery.textContent = 'Auto';
+    if (dashBattery) dashBattery.textContent = 'N/A';
     return;
   }
   try {
     const battery = await navigator.getBattery();
-    const updateBattery = () => {
+    const updateBattery = async () => {
       currentBatteryPercent = Math.round(battery.level * 100);
       if (dashBattery) {
         dashBattery.textContent = `${currentBatteryPercent}%${battery.charging ? ' ⚡' : ''}`;
       }
-      if (activeRoom && lastMyLocation) {
-        pushMyLocationToDb(lastMyLocation.lat, lastMyLocation.lng, lastMyLocation.speed ?? null);
+      if (activeRoom && currentUser) {
+        await supabaseClient
+          .from('room_members')
+          .update({ battery: currentBatteryPercent })
+          .eq('room_code', activeRoom.room_code)
+          .eq('user_id', currentUser.id);
+        if (lastMyLocation) {
+          await pushMyLocationToDb(lastMyLocation.lat, lastMyLocation.lng, lastMyLocation.speed ?? null);
+        }
       }
     };
-    updateBattery();
+    await updateBattery();
     battery.addEventListener('levelchange', updateBattery);
     battery.addEventListener('chargingchange', updateBattery);
   } catch {
-    if (dashBattery) dashBattery.textContent = 'Auto';
+    if (dashBattery) dashBattery.textContent = 'N/A';
   }
 }
 
 async function pushMyLocationToDb(lat, lng, speed = null) {
   if (!activeRoom || !currentUser) return;
   const meta = currentUser.user_metadata || {};
-  const payloadWithBattery = {
+  const bat = await readBatteryNow();
+
+  const fullPayload = {
     room_code: activeRoom.room_code,
     user_id: currentUser.id,
     user_name: meta.full_name || currentUser.email,
+    user_avatar: meta.avatar_url || '',
     latitude: lat,
     longitude: lng,
-    battery: currentBatteryPercent,
+    speed: typeof speed === 'number' && !Number.isNaN(speed) ? speed : null,
+    battery: typeof bat === 'number' ? bat : null,
     updated_at: new Date().toISOString()
   };
 
   const { error } = await supabaseClient
     .from('user_locations')
-    .upsert(payloadWithBattery, { onConflict: 'room_code,user_id' });
+    .upsert(fullPayload, { onConflict: 'room_code,user_id' });
 
   if (error) {
+    console.warn('Upsert full user_locations fallback:', error.message);
     await supabaseClient
       .from('user_locations')
       .upsert({
@@ -109,6 +137,14 @@ async function pushMyLocationToDb(lat, lng, speed = null) {
         longitude: lng,
         updated_at: new Date().toISOString()
       }, { onConflict: 'room_code,user_id' });
+  }
+
+  if (typeof bat === 'number') {
+    await supabaseClient
+      .from('room_members')
+      .update({ battery: bat })
+      .eq('room_code', activeRoom.room_code)
+      .eq('user_id', currentUser.id);
   }
 }
 
@@ -419,12 +455,14 @@ async function saveMembership(room) {
   if (!currentUser) return;
   saveRoomToCache(room);
   const meta = currentUser.user_metadata || {};
+  const bat = await readBatteryNow();
   await supabaseClient.from('room_members').upsert({
     room_id: room.id,
     room_code: room.room_code,
     user_id: currentUser.id,
     user_name: meta.full_name || currentUser.email,
-    user_avatar: meta.avatar_url || ''
+    user_avatar: meta.avatar_url || '',
+    battery: typeof bat === 'number' ? bat : null
   }, { onConflict: 'room_code,user_id' });
 }
 
@@ -439,10 +477,17 @@ async function enterRoom(room, shouldCenterMe = true) {
   showScreen('screen-map');
 
   if (!mapInstance) {
-    mapInstance = L.map('map').setView([-6.2, 106.8], 15);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
+    mapInstance = L.map('map', {
+      zoomControl: false,
+      maxZoom: 20
+    }).setView([-6.2, 106.8], 17);
+
+    // Layer Peta Bangunan & Jalan Tajam (Carto Voyager HD + Esri World Imagery Detail)
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      subdomains: 'abcd',
+      maxZoom: 20,
+      maxNativeZoom: 19,
+      attribution: '&copy; OpenStreetMap &copy; CARTO'
     }).addTo(mapInstance);
   } else {
     setTimeout(() => mapInstance.invalidateSize(), 200);
@@ -466,6 +511,13 @@ async function enterRoom(room, shouldCenterMe = true) {
       showPingToast(p.sender_name, p.message);
     })
     .subscribe();
+
+  if (syncPollTimer) clearInterval(syncPollTimer);
+  syncPollTimer = setInterval(() => {
+    if (activeRoom) {
+      syncRoomMembersAndLocations(activeRoom.room_code, false);
+    }
+  }, 4000);
 
   if (gpsWatchId !== null) {
     navigator.geolocation.clearWatch(gpsWatchId);
@@ -493,11 +545,12 @@ async function enterRoom(room, shouldCenterMe = true) {
         speed: pos.coords.speed
       };
       await pushMyLocationToDb(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
+      await syncRoomMembersAndLocations(activeRoom.room_code, false);
       if (shouldCenterMe && mapInstance) {
-        mapInstance.setView([pos.coords.latitude, pos.coords.longitude], 17);
+        mapInstance.setView([pos.coords.latitude, pos.coords.longitude], 19);
         shouldCenterMe = false;
       }
-    }, (err) => console.warn(err), { enableHighAccuracy: true, maximumAge: 3000 });
+    }, (err) => console.warn(err), { enableHighAccuracy: true, maximumAge: 2000 });
   } else if (dashGps) {
     dashGps.textContent = 'Tidak Didukung';
   }
@@ -507,7 +560,7 @@ document.getElementById('btn-focus-me').addEventListener('click', () => {
   if (!mapInstance) return;
   mapInstance.invalidateSize();
   if (lastMyLocation) {
-    mapInstance.setView([lastMyLocation.lat, lastMyLocation.lng], 17, { animate: true });
+    mapInstance.flyTo([lastMyLocation.lat, lastMyLocation.lng], 19, { animate: true, duration: 0.8 });
     return;
   }
   if ('geolocation' in navigator) {
@@ -518,7 +571,7 @@ document.getElementById('btn-focus-me').addEventListener('click', () => {
           lng: pos.coords.longitude,
           speed: pos.coords.speed
         };
-        mapInstance.setView([pos.coords.latitude, pos.coords.longitude], 17, { animate: true });
+        mapInstance.flyTo([pos.coords.latitude, pos.coords.longitude], 19, { animate: true, duration: 0.8 });
         await pushMyLocationToDb(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
         if (activeRoom) {
           await syncRoomMembersAndLocations(activeRoom.room_code, false);
@@ -583,6 +636,8 @@ function leaveRoomCleanup(clearSavedRoom = false) {
   }
   if (gpsWatchId !== null) navigator.geolocation.clearWatch(gpsWatchId);
   gpsWatchId = null;
+  if (syncPollTimer) clearInterval(syncPollTimer);
+  syncPollTimer = null;
   if (realtimeChannel) supabaseClient.removeChannel(realtimeChannel);
   realtimeChannel = null;
   Object.values(markers).forEach(m => mapInstance && mapInstance.removeLayer(m));
@@ -601,14 +656,16 @@ function buildAvatarDivIcon(member, motionText, batteryText) {
     ? `<img src="${member.user_avatar}" alt="${member.user_name}" onerror="this.style.display='none';this.parentNode.textContent='${initials}';" />`
     : initials;
 
+  // iconAnchor [65, 68] menempatkan ujung panah bawah avatar persis di koordinat lat/lng
   return L.divIcon({
     className: '',
-    iconSize: [120, 76],
-    iconAnchor: [60, 46],
+    iconSize: [130, 88],
+    iconAnchor: [65, 68],
     html: `
       <div class="damz-marker-wrap">
         <div class="damz-marker-badge">${member.user_name}</div>
         <div class="damz-marker-avatar">${avatarHtml}</div>
+        <div class="damz-marker-pin-tip"></div>
         <div class="damz-marker-meta">${motionText} • 🔋 ${batteryText}</div>
       </div>
     `
@@ -634,7 +691,7 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
       latitude: null,
       longitude: null,
       speed: null,
-      battery: null,
+      battery: typeof m.battery === 'number' ? m.battery : null,
       updated_at: m.joined_at || null
     });
   });
@@ -646,11 +703,15 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
       user_name: loc.user_name || 'Anggota',
       user_avatar: ''
     };
+    const latNum = loc.latitude !== null && loc.latitude !== undefined ? Number(loc.latitude) : null;
+    const lngNum = loc.longitude !== null && loc.longitude !== undefined ? Number(loc.longitude) : null;
+
     membersMap.set(loc.user_id, {
       ...existing,
       user_name: loc.user_name || existing.user_name,
-      latitude: loc.latitude,
-      longitude: loc.longitude,
+      user_avatar: loc.user_avatar || existing.user_avatar || '',
+      latitude: Number.isFinite(latNum) ? latNum : existing.latitude,
+      longitude: Number.isFinite(lngNum) ? lngNum : existing.longitude,
       speed: typeof loc.speed === 'number' ? loc.speed : existing.speed,
       battery: typeof loc.battery === 'number' ? loc.battery : existing.battery,
       updated_at: loc.updated_at || existing.updated_at
@@ -702,7 +763,9 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
     el.textContent = `${labelName} • ${motionText} • 🔋 ${batteryText}`;
     el.addEventListener('click', () => {
       if (typeof member.latitude === 'number' && typeof member.longitude === 'number' && mapInstance) {
-        mapInstance.flyTo([member.latitude, member.longitude], 17);
+        mapInstance.flyTo([member.latitude, member.longitude], 19, { animate: true, duration: 0.8 });
+      } else {
+        alert(`Lokasi GPS ${member.user_name} belum diterima. Pastikan GPS di HP tersebut aktif.`);
       }
     });
     chips.appendChild(el);
@@ -715,12 +778,12 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
         markers[member.user_id].setIcon(icon);
         markers[member.user_id].setPopupContent(popupText);
       } else {
-        markers[member.user_id] = L.marker([member.latitude, member.longitude], { icon })
+        markers[member.user_id] = L.marker([member.latitude, member.longitude], { icon, zIndexOffset: isMe ? 1000 : 500 })
           .addTo(mapInstance)
           .bindPopup(popupText);
       }
       if (isMe && centerOnMe) {
-        mapInstance.setView([member.latitude, member.longitude], 17);
+        mapInstance.setView([member.latitude, member.longitude], 19);
       }
     }
   });
