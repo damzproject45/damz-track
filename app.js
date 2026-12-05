@@ -673,12 +673,16 @@ function buildAvatarDivIcon(member, motionText, batteryText) {
 }
 
 async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
-  if (!roomCode) return;
+  if (!roomCode || !mapInstance) return;
+  const cleanCode = String(roomCode).trim().toUpperCase();
 
   const [membersRes, locsRes] = await Promise.all([
-    supabaseClient.from('room_members').select('*').eq('room_code', roomCode),
-    supabaseClient.from('user_locations').select('*').eq('room_code', roomCode)
+    supabaseClient.from('room_members').select('*').eq('room_code', cleanCode),
+    supabaseClient.from('user_locations').select('*').eq('room_code', cleanCode)
   ]);
+
+  if (membersRes.error) console.warn('room_members fetch error:', membersRes.error.message);
+  if (locsRes.error) console.warn('user_locations fetch error:', locsRes.error.message);
 
   const membersMap = new Map();
 
@@ -703,8 +707,8 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
       user_name: loc.user_name || 'Anggota',
       user_avatar: ''
     };
-    const latNum = loc.latitude !== null && loc.latitude !== undefined ? Number(loc.latitude) : null;
-    const lngNum = loc.longitude !== null && loc.longitude !== undefined ? Number(loc.longitude) : null;
+    const latNum = loc.latitude !== null && loc.latitude !== undefined ? Number(loc.latitude) : NaN;
+    const lngNum = loc.longitude !== null && loc.longitude !== undefined ? Number(loc.longitude) : NaN;
 
     membersMap.set(loc.user_id, {
       ...existing,
@@ -738,12 +742,13 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
 
   const allMembers = Array.from(membersMap.values());
   const chips = document.getElementById('member-chips');
-  chips.innerHTML = '';
-  document.getElementById('member-count').textContent = allMembers.length;
+  if (chips) chips.innerHTML = '';
+  const countEl = document.getElementById('member-count');
+  if (countEl) countEl.textContent = allMembers.length;
 
   const activeIds = new Set(allMembers.map(m => m.user_id));
   Object.keys(markers).forEach(uid => {
-    if (!activeIds.has(uid) && mapInstance) {
+    if (!activeIds.has(uid)) {
       mapInstance.removeLayer(markers[uid]);
       delete markers[uid];
     }
@@ -757,20 +762,30 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
       : (typeof member.battery === 'number' ? member.battery : null);
     const batteryText = batteryVal !== null ? `${batteryVal}%` : '--%';
 
-    const el = document.createElement('span');
-    el.className = 'chip';
-    const labelName = isMe ? `${member.user_name} (Kamu)` : member.user_name;
-    el.textContent = `${labelName} • ${motionText} • 🔋 ${batteryText}`;
-    el.addEventListener('click', () => {
-      if (typeof member.latitude === 'number' && typeof member.longitude === 'number' && mapInstance) {
-        mapInstance.flyTo([member.latitude, member.longitude], 19, { animate: true, duration: 0.8 });
-      } else {
-        alert(`Lokasi GPS ${member.user_name} belum diterima. Pastikan GPS di HP tersebut aktif.`);
-      }
-    });
-    chips.appendChild(el);
+    const hasCoords =
+      typeof member.latitude === 'number' &&
+      typeof member.longitude === 'number' &&
+      Number.isFinite(member.latitude) &&
+      Number.isFinite(member.longitude);
 
-    if (typeof member.latitude === 'number' && typeof member.longitude === 'number' && mapInstance) {
+    if (chips) {
+      const el = document.createElement('span');
+      el.className = 'chip';
+      const labelName = isMe ? `${member.user_name} (Kamu)` : member.user_name;
+      const gpsTag = hasCoords ? '' : ' • GPS off';
+      el.textContent = `${labelName} • ${motionText} • 🔋 ${batteryText}${gpsTag}`;
+      el.addEventListener('click', () => {
+        if (hasCoords) {
+          mapInstance.flyTo([member.latitude, member.longitude], 19, { animate: true, duration: 0.8 });
+        } else {
+          alert(`Lokasi GPS ${member.user_name} belum terkirim. Pastikan izin lokasi di HP tersebut aktif.`);
+        }
+      });
+      chips.appendChild(el);
+    }
+
+    if (hasCoords) {
+      const labelName = isMe ? `${member.user_name} (Kamu)` : member.user_name;
       const icon = buildAvatarDivIcon(member, motionText, batteryText);
       const popupText = `<b>${labelName}</b><br/>Status: ${motionText}<br/>Baterai: ${batteryText}`;
       if (markers[member.user_id]) {
@@ -778,7 +793,10 @@ async function syncRoomMembersAndLocations(roomCode, centerOnMe = false) {
         markers[member.user_id].setIcon(icon);
         markers[member.user_id].setPopupContent(popupText);
       } else {
-        markers[member.user_id] = L.marker([member.latitude, member.longitude], { icon, zIndexOffset: isMe ? 1000 : 500 })
+        markers[member.user_id] = L.marker([member.latitude, member.longitude], {
+          icon,
+          zIndexOffset: isMe ? 1000 : 500
+        })
           .addTo(mapInstance)
           .bindPopup(popupText);
       }
